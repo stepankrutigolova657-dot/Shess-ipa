@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Шахи">
+<title>Шахи</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    padding: 10px;
+    background: #1f1f1f;
+    color: #fff;
+    font-family: Helvetica, Arial, sans-serif;
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  h2 { margin: 5px 0 10px; font-size: 20px; font-weight: normal; }
+  #status {
+    margin-bottom: 10px;
+    font-size: 16px;
+    color: #ffd166;
+    min-height: 22px;
+  }
+  #board {
+    width: 100%;
+    max-width: 360px;
+    margin: 0 auto 12px;
+    border: 3px solid #5c4033;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  #board td {
+    width: 12.5%;
+    height: 44px;
+    text-align: center;
+    vertical-align: middle;
+    font-size: 30px;
+    line-height: 1;
+    cursor: pointer;
+    position: relative;
+  }
+  .light { background: #f0d9b5; color: #000; }
+  .dark { background: #b58863; color: #000; }
+  .selected { background: #64b5f6 !important; }
+  .hint { background: #aed581 !important; }
+  .check { background: #e57373 !important; }
+  .controls {
+    max-width: 360px;
+    margin: 0 auto;
+  }
+  select, button {
+    font-size: 15px;
+    padding: 8px 12px;
+    margin: 4px;
+    border: none;
+    border-radius: 6px;
+    background: #3a3a3a;
+    color: #fff;
+  }
+  button { background: #4caf50; }
+  button:active { background: #388e3c; }
+</style>
+</head>
+<body>
+
+<h2>Шахи</h2>
+<div id="status">Твій хід (білі)</div>
+<table id="board"></table>
+
+<div class="controls">
+  <select id="level">
+    <option value="1">Бот: Новачок</option>
+    <option value="2" selected>Бот: Середній</option>
+    <option value="3">Бот: Сильний</option>
+  </select>
+  <button onclick="resetGame()">Нова гра</button>
+</div>
+
+<script>
+var PIECES = {
+  'wK': '\u2654', 'wQ': '\u2655', 'wR': '\u2656', 'wB': '\u2657', 'wN': '\u2658', 'wP': '\u2659',
+  'bK': '\u265A', 'bQ': '\u265B', 'bR': '\u265C', 'bB': '\u265D', 'bN': '\u265E', 'bP': '\u265F'
+};
+
+var VALUES = { 'P': 10, 'N': 30, 'B': 30, 'R': 50, 'Q': 90, 'K': 900 };
+
+var board = [];
+var turn = 'w';
+var selected = null;
+var hints = [];
+var gameOver = false;
+var castling = { wK: true, wQ: true, bK: true, bQ: true };
+
+function cloneBoard(b) {
+  var c = [];
+  for (var r = 0; r < 8; r++) {
+    c[r] = b[r].slice(0);
+  }
+  return c;
+}
+
+function resetGame() {
+  board = [
+    ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+    ['bP','bP','bP','bP','bP','bP','bP','bP'],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['','','','','','','',''],
+    ['wP','wP','wP','wP','wP','wP','wP','wP'],
+    ['wR','wN','wB','wQ','wK','wB','wN','wR']
+  ];
+  turn = 'w';
+  selected = null;
+  hints = [];
+  gameOver = false;
+  castling = { wK: true, wQ: true, bK: true, bQ: true };
+  setStatus('Твій хід (білі)');
+  render();
+}
+
+function setStatus(text) {
+  document.getElementById('status').innerHTML = text;
+}
+
+function inside(r, c) {
+  return r >= 0 && r < 8 && c >= 0 && c < 8;
+}
+
+function getPseudoMoves(b, r, c, castleFlags) {
+  var p = b[r][c];
+  if (!p) return [];
+  var color = p.charAt(0);
+  var type = p.charAt(1);
+  var opp = color === 'w' ? 'b' : 'w';
+  var moves = [];
+  var i, nr, nc, d, dr, dc;
+
+  if (type === 'P') {
+    var dir = color === 'w' ? -1 : 1;
+    var startRow = color === 'w' ? 6 : 1;
+    if (inside(r + dir, c) && !b[r + dir][c]) {
+      moves.push({ r: r + dir, c: c });
+      if (r === startRow && !b[r + dir * 2][c]) {
+        moves.push({ r: r + dir * 2, c: c });
+      }
+    }
+    for (dc = -1; dc <= 1; dc += 2) {
+      nr = r + dir; nc = c + dc;
+      if (inside(nr, nc) && b[nr][nc] && b[nr][nc].charAt(0) === opp) {
+        moves.push({ r: nr, c: nc });
+      }
+    }
+  } else if (type === 'N') {
+    var kMoves = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+    for (i = 0; i < kMoves.length; i++) {
+      nr = r + kMoves[i][0]; nc = c + kMoves[i][1];
+      if (inside(nr, nc) && (!b[nr][nc] || b[nr][nc].charAt(0) === opp)) {
+        moves.push({ r: nr, c: nc });
+      }
+    }
+  } else if (type === 'B' || type === 'R' || type === 'Q') {
+    var dirs = [];
+    if (type === 'B' || type === 'Q') dirs = dirs.concat([[-1,-1],[-1,1],[1,-1],[1,1]]);
+    if (type === 'R' || type === 'Q') dirs = dirs.concat([[-1,0],[1,0],[0,-1],[0,1]]);
+    for (d = 0; d < dirs.length; d++) {
+      dr = dirs[d][0]; dc = dirs[d][1];
+      nr = r + dr; nc = c + dc;
+      while (inside(nr, nc)) {
+        if (!b[nr][nc]) {
+          moves.push({ r: nr, c: nc });
+        } else {
+          if (b[nr][nc].charAt(0) === opp) moves.push({ r: nr, c: nc });
+          break;
+        }
+        nr += dr; nc += dc;
+      }
+    }
+  } else if (type === 'K') {
+    for (dr = -1; dr <= 1; dr++) {
+      for (dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        nr = r + dr; nc = c + dc;
+        if (inside(nr, nc) && (!b[nr][nc] || b[nr][nc].charAt(0) === opp)) {
+          moves.push({ r: nr, c: nc });
+        }
+      }
+    }
+    if (castleFlags) {
+      if (color === 'w' && r === 7 && c === 4) {
+        if (castleFlags.wK && !b[7][5] && !b[7][6] && b[7][7] === 'wR') moves.push({ r: 7, c: 6, castle: 'K' });
+        if (castleFlags.wQ && !b[7][3] && !b[7][2] && !b[7][1] && b[7][0] === 'wR') moves.push({ r: 7, c: 2, castle: 'Q' });
+      }
+      if (color === 'b' && r === 0 && c === 4) {
+        if (castleFlags.bK && !b[0][5] && !b[0][6] && b[0][7] === 'bR') moves.push({ r: 0, c: 6, castle: 'K' });
+        if (castleFlags.bQ && !b[0][3] && !b[0][2] && !b[0][1] && b[0][0] === 'bR') moves.push({ r: 0, c: 2, castle: 'Q' });
+      }
+    }
+  }
+  return moves;
+}
+
+function findKing(b, color) {
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      if (b[r][c] === color + 'K') return { r: r, c: c };
+    }
+  }
+  return null;
+}
+
+function isInCheck(b, color) {
+  var king = findKing(b, color);
+  if (!king) return false;
+  var opp = color === 'w' ? 'b' : 'w';
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      if (b[r][c] && b[r][c].charAt(0) === opp) {
+        var moves = getPseudoMoves(b, r, c, null);
+        for (var i = 0; i < moves.length; i++) {
+          if (moves[i].r === king.r && moves[i].c === king.c) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function applyMove(b, fr, fc, tr, tc, castle) {
+  var nb = cloneBoard(b);
+  var p = nb[fr][fc];
+  nb[tr][tc] = p;
+  nb[fr][fc] = '';
+  if (p === 'wP' && tr === 0) nb[tr][tc] = 'wQ';
+  if (p === 'bP' && tr === 7) nb[tr][tc] = 'bQ';
+  if (castle === 'K') {
+    nb[tr][5] = nb[tr][7];
+    nb[tr][7] = '';
+  } else if (castle === 'Q') {
+    nb[tr][3] = nb[tr][0];
+    nb[tr][0] = '';
+  }
+  return nb;
+}
+
+function getLegalMoves(b, r, c, castleFlags) {
+  var p = b[r][c];
+  if (!p) return [];
+  var color = p.charAt(0);
+  var pseudo = getPseudoMoves(b, r, c, castleFlags);
+  var legal = [];
+  for (var i = 0; i < pseudo.length; i++) {
+    var m = pseudo[i];
+    if (m.castle) {
+      if (isInCheck(b, color)) continue;
+      var stepC = m.castle === 'K' ? c + 1 : c - 1;
+      var mid = applyMove(b, r, c, r, stepC, null);
+      if (isInCheck(mid, color)) continue;
+    }
+    var nb = applyMove(b, r, c, m.r, m.c, m.castle);
+    if (!isInCheck(nb, color)) legal.push(m);
+  }
+  return legal;
+}
+
+function getAllLegalMoves(b, color, castleFlags) {
+  var all = [];
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      if (b[r][c] && b[r][c].charAt(0) === color) {
+        var moves = getLegalMoves(b, r, c, castleFlags);
+        for (var i = 0; i < moves.length; i++) {
+          all.push({ fr: r, fc: c, tr: moves[i].r, tc: moves[i].c, castle: moves[i].castle });
+        }
+      }
+    }
+  }
+  return all;
+}
+
+function evaluateBoard(b) {
+  var score = 0;
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      var p = b[r][c];
+      if (!p) continue;
+      var val = VALUES[p.charAt(1)] || 0;
+      if (p.charAt(0) === 'b') score += val;
+      else score -= val;
+    }
+  }
+  return score;
+}
+
+function minimax(b, depth, alpha, beta, maximizing) {
+  if (depth === 0) return evaluateBoard(b);
+  var color = maximizing ? 'b' : 'w';
+  var moves = getAllLegalMoves(b, color, null);
+  if (moves.length === 0) {
+    if (isInCheck(b, color)) return maximizing ? -9999 : 9999;
+    return 0;
+  }
+  var i, nb, val;
+  if (maximizing) {
+    var maxEval = -99999;
+    for (i = 0; i < moves.length; i++) {
+      nb = applyMove(b, moves[i].fr, moves[i].fc, moves[i].tr, moves[i].tc, moves[i].castle);
+      val = minimax(nb, depth - 1, alpha, beta, false);
+      if (val > maxEval) maxEval = val;
+      if (val > alpha) alpha = val;
+      if (beta <= alpha) break;
+    }
+    return maxEval;
+  } else {
+    var minEval = 99999;
+    for (i = 0; i < moves.length; i++) {
+      nb = applyMove(b, moves[i].fr, moves[i].fc, moves[i].tr, moves[i].tc, moves[i].castle);
+      val = minimax(nb, depth - 1, alpha, beta, true);
+      if (val < minEval) minEval = val;
+      if (val < beta) beta = val;
+      if (beta <= alpha) break;
+    }
+    return minEval;
+  }
+}
+
+function botMove() {
+  if (gameOver) return;
+  var level = parseInt(document.getElementById('level').value, 10);
+  var moves = getAllLegalMoves(board, 'b', castling);
+  if (moves.length === 0) {
+    checkGameEnd();
+    return;
+  }
+  var chosen = null;
+  if (level === 1) {
+    chosen = moves[Math.floor(Math.random() * moves.length)];
+  } else {
+    var depth = level === 2 ? 1 : 2;
+    var bestScore = -99999;
+    var bestMoves = [];
+    for (var i = 0; i < moves.length; i++) {
+      var nb = applyMove(board, moves[i].fr, moves[i].fc, moves[i].tr, moves[i].tc, moves[i].castle);
+      var score = minimax(nb, depth, -99999, 99999, false);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMoves = [moves[i]];
+      } else if (score === bestScore) {
+        bestMoves.push(moves[i]);
+      }
+    }
+    chosen = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+  }
+  makeMove(chosen.fr, chosen.fc, chosen.tr, chosen.tc, chosen.castle);
+}
+
+function updateCastlingFlags(fr, fc, p) {
+  if (p === 'wK') { castling.wK = false; castling.wQ = false; }
+  if (p === 'bK') { castling.bK = false; castling.bQ = false; }
+  if (fr === 7 && fc === 0) castling.wQ = false;
+  if (fr === 7 && fc === 7) castling.wK = false;
+  if (fr === 0 && fc === 0) castling.bQ = false;
+  if (fr === 0 && fc === 7) castling.bK = false;
+}
+
+function makeMove(fr, fc, tr, tc, castle) {
+  var p = board[fr][fc];
+  board = applyMove(board, fr, fc, tr, tc, castle);
+  updateCastlingFlags(fr, fc, p);
+  selected = null;
+  hints = [];
+  turn = turn === 'w' ? 'b' : 'w';
+  render();
+  checkGameEnd();
+}
+
+function checkGameEnd() {
+  var moves = getAllLegalMoves(board, turn, castling);
+  var inCheck = isInCheck(board, turn);
+  if (moves.length === 0) {
+    gameOver = true;
+    if (inCheck) {
+      setStatus(turn === 'w' ? 'Мат! Бот переміг.' : 'Мат! Ти переміг!');
+    } else {
+      setStatus('Пат! Нічия.');
+    }
+    return;
+  }
+  if (turn === 'w') {
+    setStatus(inCheck ? 'Тобі шах! Твій хід.' : 'Твій хід (білі)');
+  } else {
+    setStatus('Бот думає...');
+    setTimeout(botMove, 250);
+  }
+}
+
+function onSquareClick(r, c) {
+  if (gameOver || turn !== 'w') return;
+  var i;
+  for (i = 0; i < hints.length; i++) {
+    if (hints[i].r === r && hints[i].c === c) {
+      makeMove(selected.r, selected.c, r, c, hints[i].castle);
+      return;
+    }
+  }
+  var p = board[r][c];
+  if (p && p.charAt(0) === 'w') {
+    selected = { r: r, c: c };
+    hints = getLegalMoves(board, r, c, castling);
+  } else {
+    selected = null;
+    hints = [];
+  }
+  render();
+}
+
+function render() {
+  var tbl = document.getElementById('board');
+  var html = '';
+  var wKing = isInCheck(board, 'w') ? findKing(board, 'w') : null;
+  var bKing = isInCheck(board, 'b') ? findKing(board, 'b') : null;
+
+  for (var r = 0; r < 8; r++) {
+    html += '<tr>';
+    for (var c = 0; c < 8; c++) {
+      var cls = (r + c) % 2 === 0 ? 'light' : 'dark';
+      if (selected && selected.r === r && selected.c === c) cls += ' selected';
+      for (var i = 0; i < hints.length; i++) {
+        if (hints[i].r === r && hints[i].c === c) cls += ' hint';
+      }
+      if ((wKing && wKing.r === r && wKing.c === c) || (bKing && bKing.r === r && bKing.c === c)) {
+        cls += ' check';
+      }
+      var p = board[r][c];
+      var sym = p ? PIECES[p] : '';
+      html += '<td class="' + cls + '" onclick="onSquareClick(' + r + ',' + c + ')">' + sym + '</td>';
+    }
+    html += '</tr>';
+  }
+  tbl.innerHTML = html;
+}
+
+resetGame();
+</script>
+</body>
+</html>
