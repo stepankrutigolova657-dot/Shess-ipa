@@ -1,0 +1,113 @@
+name: Build IPA
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+
+      - uses: Randomblock1/theos-action@v1
+
+      - name: Create app project
+        run: |
+          mkdir -p app/Resources
+          cp src/index.html app/Resources/index.html
+          cd app
+
+          cat > Makefile <<'EOF'
+          TARGET := iphone:clang:9.3:8.0
+          ARCHS = armv7 arm64
+          include $(THEOS)/makefiles/common.mk
+          APPLICATION_NAME = Chess
+          Chess_FILES = main.m
+          Chess_FRAMEWORKS = UIKit
+          Chess_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+          include $(THEOS_MAKE_PATH)/application.mk
+          EOF
+
+          cat > control <<'EOF'
+          Package: com.example.chess
+          Name: Chess
+          Version: 1.0
+          Architecture: iphoneos-arm
+          Description: Chess
+          Maintainer: me
+          EOF
+
+          cat > main.m <<'EOF'
+          #import <UIKit/UIKit.h>
+
+          @interface AppDelegate : UIResponder <UIApplicationDelegate>
+          @property (strong, nonatomic) UIWindow *window;
+          @end
+
+          @implementation AppDelegate
+          - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
+              self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+              UIViewController *vc = [UIViewController new];
+              UIColor *bg = [UIColor colorWithWhite:0.12 alpha:1];
+              vc.view.backgroundColor = bg;
+              CGRect f = vc.view.bounds;
+              f.origin.y = 20;
+              f.size.height -= 20;
+              UIWebView *web = [[UIWebView alloc] initWithFrame:f];
+              web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+              web.backgroundColor = bg;
+              web.opaque = NO;
+              NSURL *url = [[NSBundle mainBundle] URLForResource:@"index" withExtension:@"html"];
+              [web loadRequest:[NSURLRequest requestWithURL:url]];
+              [vc.view addSubview:web];
+              self.window.rootViewController = vc;
+              [self.window makeKeyAndVisible];
+              return YES;
+          }
+          - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+          @end
+
+          int main(int argc, char *argv[]) {
+              @autoreleasepool {
+                  return UIApplicationMain(argc, argv, nil, NSStringFromClass([AppDelegate class]));
+              }
+          }
+          EOF
+
+          cat > Resources/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>Chess</string>
+            <key>CFBundleIdentifier</key><string>com.example.chess</string>
+            <key>CFBundleName</key><string>Chess</string>
+            <key>CFBundleDisplayName</key><string>Шахи</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>MinimumOSVersion</key><string>8.0</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+            <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
+            <key>UIRequiresFullScreen</key><true/>
+            <key>UIViewControllerBasedStatusBarAppearance</key><false/>
+            <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
+          </dict></plist>
+          EOF
+
+      - name: Build IPA
+        run: |
+          cd app
+          make FINALPACKAGE=1
+          APP=$(find .theos -type d -name Chess.app | head -n 1)
+          mkdir Payload
+          cp -r "$APP" Payload/
+          zip -r ../Chess.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chess-IPA
+          path: Chess.ipa
